@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Google AI Studio - General Formatting Fixer & Ideal Settings
 // @namespace    https://aistudio.google.com/
-// @version      2.4.0
+// @version      2.4.1
 // @description  Works on both new Bubbles & Classic AI Studio layouts. Fixes ,,,./[] citations, mobile tables, overflow, spacing/headings, $ currency LaTeX, ~ strikethroughs, and applies ideal settings when Run Settings is open.
 // @match        https://aistudio.google.com/*
 // @run-at       document-start
@@ -477,17 +477,23 @@
   function getModelTurnContainers() {
     const turns = [...document.querySelectorAll('ms-chat-turn')];
     if (turns.length) {
-      return turns.filter((t) => !isUserContext(t) && !!t.querySelector('ms-cmark-node, ms-text-chunk'));
+      return turns.filter(
+        (t) => !isUserContext(t) && !!t.querySelector('ms-cmark-node, ms-text-chunk, .markdown-wrapper')
+      );
     }
-    return [...document.querySelectorAll('ms-text-chunk, ms-cmark-node')].filter((el) => {
+    return [...document.querySelectorAll('ms-text-chunk, ms-cmark-node, .markdown-wrapper')].filter((el) => {
       if (isUserContext(el)) return false;
-      return !el.parentElement?.closest('ms-text-chunk, ms-cmark-node');
+      return !el.parentElement?.closest('ms-text-chunk, ms-cmark-node, .markdown-wrapper');
     });
   }
 
   function isInlineStopBoundary(el) {
     if (!el || el.nodeType !== Node.ELEMENT_NODE) return true;
-    if (el.matches('p, li, td, th, blockquote, h1, h2, h3, h4, h5, h6, pre, div, section, article, ms-chat-turn, ms-text-chunk, .markdown-wrapper')) {
+    if (
+      el.matches(
+        'p, li, td, th, blockquote, h1, h2, h3, h4, h5, h6, pre, div, section, article, ms-chat-turn, ms-text-chunk, .markdown-wrapper'
+      )
+    ) {
       return true;
     }
     if (
@@ -614,7 +620,7 @@
     while (
       cur.parentElement &&
       cur.parentElement.matches('span, sup, sub, small') &&
-      !cur.parentElement.matches('ms-cmark-node, ms-text-chunk')
+      !cur.parentElement.matches('ms-cmark-node, ms-text-chunk, .markdown-wrapper')
     ) {
       const parent = cur.parentElement;
       let hasForeign = false;
@@ -820,7 +826,6 @@
       }
     }
 
-    // Commit only changed text nodes
     for (const t of tokens) {
       if (t.type === 'text' && t.val !== t.node.nodeValue) {
         t.node.nodeValue = t.val;
@@ -829,11 +834,11 @@
   }
 
   function fixCitationsAndPunctuation(turnEl) {
-    const rawChunks = turnEl.matches('ms-text-chunk, ms-cmark-node')
+    const rawChunks = turnEl.matches('ms-text-chunk, ms-cmark-node, .markdown-wrapper')
       ? [turnEl]
-      : [...turnEl.querySelectorAll('ms-text-chunk, ms-cmark-node')];
+      : [...turnEl.querySelectorAll('ms-text-chunk, ms-cmark-node, .markdown-wrapper')];
     const topChunks = rawChunks.filter(
-      (c) => !c.parentElement?.closest('ms-text-chunk, ms-cmark-node') || c === turnEl
+      (c) => !c.parentElement?.closest('ms-text-chunk, ms-cmark-node, .markdown-wrapper') || c === turnEl
     );
     const containers = topChunks.length ? topChunks : [turnEl];
 
@@ -972,10 +977,10 @@
   function fixUnrenderedInlineMarkdown(turnEl) {
     if (!state.generalFormatting || isTurnGenerating(turnEl)) return;
 
-    const chunks = turnEl.matches('ms-cmark-node, ms-text-chunk')
+    const chunks = turnEl.matches('ms-cmark-node, ms-text-chunk, .markdown-wrapper')
       ? [turnEl]
-      : [...turnEl.querySelectorAll('ms-cmark-node, ms-text-chunk')].filter(
-          (c) => !c.parentElement?.closest('ms-cmark-node, ms-text-chunk')
+      : [...turnEl.querySelectorAll('ms-cmark-node, ms-text-chunk, .markdown-wrapper')].filter(
+          (c) => !c.parentElement?.closest('ms-cmark-node, ms-text-chunk, .markdown-wrapper')
         );
 
     for (const chunk of chunks) {
@@ -1223,7 +1228,13 @@
   function isChatWorkspace() {
     return (
       /\/prompts(\/|$)/.test(location.pathname) ||
-      !!document.querySelector('ms-prompt-box, ms-chat-session, ms-chat-turn')
+      !!document.querySelector('ms-prompt-box, ms-chat-session, ms-chat-turn, ms-run-settings')
+    );
+  }
+
+  function isChatLoading() {
+    return !!document.querySelector(
+      'ms-chat-session mat-spinner, ms-chat-session mat-progress-bar, .loading-prompt, .chat-loading'
     );
   }
 
@@ -1269,12 +1280,16 @@
     return [...panes[panes.length - 1].querySelectorAll('mat-option')];
   }
 
+  function cleanElementTextNoIcons(el) {
+    const clone = el.cloneNode(true);
+    clone.querySelectorAll('mat-icon, .mat-icon, .material-symbols-outlined, mat-pseudo-checkbox').forEach((n) => n.remove());
+    return clone.textContent.replace(/\s+/g, ' ').trim();
+  }
+
   function readMatOptionLabel(opt) {
     const primary = opt.querySelector('.mdc-list-item__primary-text, .mat-option-text');
     if (primary) return primary.textContent.replace(/\s+/g, ' ').trim();
-    const clone = opt.cloneNode(true);
-    clone.querySelectorAll('mat-icon, .mat-icon, mat-pseudo-checkbox').forEach((n) => n.remove());
-    return clone.textContent.replace(/\s+/g, ' ').trim();
+    return cleanElementTextNoIcons(opt);
   }
 
   function readMatSelectCurrentLabel(selectEl) {
@@ -1362,7 +1377,8 @@
       const aria = selEl.getAttribute('aria-label') || '';
       if (labelRegex.test(aria)) return selEl;
 
-      const row = selEl.closest('.setting-row, .settings-item, ms-run-settings-item, .mat-mdc-form-field')?.parentElement ||
+      const row =
+        selEl.closest('.setting-row, .settings-item, ms-run-settings-item, .mat-mdc-form-field')?.parentElement ||
         selEl.parentElement?.parentElement;
       if (row) {
         const labelEl = row.querySelector('label, h3, h4, .label, .setting-label, .title, .item-title');
@@ -1412,13 +1428,15 @@
     return false;
   }
 
-  async function expandToolsSectionIfCollapsed(root) {
-    if (hasAnyVisibleToolSwitch(root)) return;
+  async function expandAccordionIfCollapsed(root, titleRegex, isAlreadyExpandedFn) {
+    if (isAlreadyExpandedFn()) return;
 
-    const headers = root.querySelectorAll('mat-expansion-panel-header, button, [role="button"], .accordion-header, .section-header');
+    const headers = root.querySelectorAll(
+      'mat-expansion-panel-header, button, [role="button"], .accordion-header, .section-header'
+    );
     for (const h of headers) {
-      const txt = (h.textContent || '').replace(/\s+/g, ' ').trim();
-      if (!/^tools\b/i.test(txt)) continue;
+      const txt = cleanElementTextNoIcons(h);
+      if (!titleRegex.test(txt)) continue;
 
       const expandedTarget =
         h.hasAttribute('aria-expanded')
@@ -1429,9 +1447,9 @@
       if (expandedState === 'true') return;
       if (h.closest('mat-expansion-panel.mat-expanded, .expanded')) return;
 
-      if (expandedState === 'false' || !hasAnyVisibleToolSwitch(root)) {
+      if (expandedState === 'false' || !isAlreadyExpandedFn()) {
         h.click();
-        await waitFor(() => hasAnyVisibleToolSwitch(root), 800, 60);
+        await waitFor(() => isAlreadyExpandedFn(), 800, 60);
       }
       return;
     }
@@ -1492,27 +1510,27 @@
 
   const appliedKeys = new Set();
   const modelNoXhighCache = new Set();
-  let lastNewChatModel = null;
+  const HYDRATION_WINDOW_MS = 3500;
   let lastPath = location.pathname;
+  let navStartTime = Date.now();
   let isApplyingSettings = false;
+  let pendingApplyOpts = null;
   let wasSettingsOpen = false;
+  let routeHydrationTimers = [];
 
-  function syncNewChatRedirectCarryover(model) {
-    const curPath = location.pathname;
-    if (curPath !== lastPath) {
-      if (/\/prompts\/new_chat\/?$/.test(lastPath) && /\/prompts\/[^/]+/.test(curPath) && lastNewChatModel) {
-        appliedKeys.add(`${curPath}|${lastNewChatModel}`);
-      }
-      lastPath = curPath;
-    }
-    if (/\/prompts\/new_chat\/?$/.test(curPath) && model) {
-      lastNewChatModel = model;
-    }
+  function clearRouteHydrationTimers() {
+    for (const t of routeHydrationTimers) clearTimeout(t);
+    routeHydrationTimers = [];
   }
 
   async function applyIdealSettingsIfOpen(force = false) {
     if (!state.autoSettings && !force) return;
-    if (isApplyingSettings || !isChatWorkspace()) return;
+    if (!isChatWorkspace()) return;
+
+    if (isApplyingSettings) {
+      pendingApplyOpts = { force: Boolean(force || pendingApplyOpts?.force) };
+      return;
+    }
 
     const initialRoot = findOpenRunSettingsRoot();
     if (!initialRoot) {
@@ -1524,18 +1542,23 @@
 
     isApplyingSettings = true;
     try {
-      await sleep(220);
+      const startPath = location.pathname;
+      if (isChatLoading()) {
+        await waitFor(() => !isChatLoading() || location.pathname !== startPath, 2400, 80);
+      }
+      await sleep(180);
+
       const liveRoot = findOpenRunSettingsRoot();
       if (!liveRoot) return;
 
       let model = getModelLabel(liveRoot);
       if (!model) {
-        model = (await waitFor(() => getModelLabel(liveRoot) || null, 600, 60)) || 'default-model';
+        model = (await waitFor(() => getModelLabel(liveRoot) || null, 700, 60)) || '';
       }
-      syncNewChatRedirectCarryover(model);
-
-      const sig = `${location.pathname}|${model}`;
+      const sig = `${location.pathname}|${model || 'default-model'}`;
       if (!force && appliedKeys.has(sig)) return;
+
+      let touchedAnyControl = false;
 
       // 1) Thinking Level
       const thinkingRx = getThinkingRegexList(state.thinkingLevel);
@@ -1546,16 +1569,18 @@
           /thinking\s*(level)?\b(?!.*budget)/i
         );
         if (thinkingSelect) {
+          touchedAnyControl = true;
           const curVal = readMatSelectCurrentLabel(thinkingSelect);
           const skipBecauseKnownNoXhigh =
             !force &&
             state.thinkingLevel === 'xhigh' &&
+            model &&
             modelNoXhighCache.has(model) &&
             thinkingRx[1]?.test(curVal);
 
           if (!skipBecauseKnownNoXhigh) {
             const res = await setMatSelectByRegex(thinkingSelect, thinkingRx);
-            if (res && state.thinkingLevel === 'xhigh' && res.matchedIndex === 1) {
+            if (res && model && state.thinkingLevel === 'xhigh' && res.matchedIndex === 1) {
               modelNoXhighCache.add(model);
             }
           }
@@ -1563,42 +1588,56 @@
       }
 
       // 2) Tools
-      await expandToolsSectionIfCollapsed(liveRoot);
+      await expandAccordionIfCollapsed(liveRoot, /^tools\b/i, () => hasAnyVisibleToolSwitch(liveRoot));
+      if (hasAnyVisibleToolSwitch(liveRoot)) touchedAnyControl = true;
       if (state.enableGrounding) await ensureSwitchOn(liveRoot, /grounding with google search|\bgoogle search\b/i);
       if (state.enableUrlContext) await ensureSwitchOn(liveRoot, /url\s*context/i);
       if (state.enableCodeExec) await ensureSwitchOn(liveRoot, /code\s*execution/i);
 
-      // 3) Media Resolution
+      // 3) Media Resolution (expand Advanced settings if nested inside it)
       if (state.mediaResolution && state.mediaResolution !== 'skip') {
-        const mediaSelect = findSettingMatSelect(
-          liveRoot,
-          ['ms-media-resolution-setting', '[data-test-id="mediaResolution"]', '[data-test-media-resolution]'],
-          /media\s*resolution/i
-        );
+        const findMediaSelect = () =>
+          findSettingMatSelect(
+            liveRoot,
+            ['ms-media-resolution-setting', '[data-test-id="mediaResolution"]', '[data-test-media-resolution]'],
+            /media\s*resolution/i
+          );
+        let mediaSelect = findMediaSelect();
+        if (!mediaSelect) {
+          await expandAccordionIfCollapsed(liveRoot, /^advanced\s*settings\b/i, () => !!findMediaSelect());
+          mediaSelect = findMediaSelect();
+        }
         if (mediaSelect) {
+          touchedAnyControl = true;
           await setMatSelectByRegex(mediaSelect, [
             new RegExp(`^\\s*${escapeRx(state.mediaResolution)}(?:\\b|\\s|\\(|$)`, 'i'),
           ]);
         }
       }
 
-      if (findOpenRunSettingsRoot()) {
+      const settledPastHydration = Date.now() - navStartTime >= HYDRATION_WINDOW_MS;
+      if (findOpenRunSettingsRoot() && model && touchedAnyControl && (force || settledPastHydration)) {
         appliedKeys.add(sig);
       }
       if (force) showToast('Ideal settings applied');
     } finally {
       isApplyingSettings = false;
+      if (pendingApplyOpts) {
+        const next = pendingApplyOpts;
+        pendingApplyOpts = null;
+        setTimeout(() => applyIdealSettingsIfOpen(next.force), 120);
+      }
     }
   }
 
   // =========================================================================
-  // 11. INIT
+  // 11. INIT & NAVIGATION HOOKS
   // =========================================================================
   let lastHref = '';
   let settingsTimer = null;
   let settingsCheckTimer = null;
 
-  function scheduleSettingsApply(delay = 280) {
+  function scheduleSettingsApply(delay = 260) {
     if (!state.autoSettings) return;
     if (settingsTimer) clearTimeout(settingsTimer);
     settingsTimer = setTimeout(() => applyIdealSettingsIfOpen(false), delay);
@@ -1608,12 +1647,11 @@
     const root = findOpenRunSettingsRoot();
     const isOpen = !!root;
     const model = isOpen ? getModelLabel(root) : '';
-    syncNewChatRedirectCarryover(model);
 
     if (isOpen) {
       const sig = `${location.pathname}|${model || 'default-model'}`;
       if (!wasSettingsOpen || (model && !appliedKeys.has(sig))) {
-        scheduleSettingsApply(260);
+        scheduleSettingsApply(240);
       }
     }
     wasSettingsOpen = isOpen;
@@ -1627,27 +1665,85 @@
     }, 220);
   }
 
+  function onRouteChange(clearCurrentPathLock = true) {
+    lastHref = location.href;
+    lastPath = location.pathname;
+    navStartTime = Date.now();
+    clearRouteHydrationTimers();
+
+    if (clearCurrentPathLock) {
+      for (const key of [...appliedKeys]) {
+        if (key.startsWith(`${location.pathname}|`)) appliedKeys.delete(key);
+      }
+    }
+
+    scanAllOnNextPass = true;
+    processTurns(true);
+    scheduleSettingsApply(280);
+
+    // Re-scan after async GetPrompt hydration settles
+    for (const delay of [850, 1800, 3600]) {
+      routeHydrationTimers.push(
+        setTimeout(() => {
+          scanAllOnNextPass = true;
+          processTurns(true);
+          checkSettingsVisibilityChange();
+        }, delay)
+      );
+    }
+  }
+
+  function installHistoryHooks() {
+    const origPush = history.pushState;
+    const origReplace = history.replaceState;
+    history.pushState = function (...args) {
+      const prevPath = location.pathname;
+      const ret = origPush.apply(this, args);
+      if (location.pathname !== prevPath) onRouteChange(true);
+      return ret;
+    };
+    history.replaceState = function (...args) {
+      const prevPath = location.pathname;
+      const ret = origReplace.apply(this, args);
+      if (location.pathname !== prevPath) onRouteChange(true);
+      return ret;
+    };
+    window.addEventListener('popstate', () => {
+      if (location.href !== lastHref) onRouteChange(true);
+    });
+  }
+
   function startObserver() {
     injectCss();
     syncHtmlClasses();
     registerMenus();
-    scanAllOnNextPass = true;
-    processTurns(true);
+    installHistoryHooks();
 
+    // Respect manual user edits inside Run Settings immediately
     document.addEventListener(
       'click',
       (e) => {
+        if (!e.isTrusted) return;
         const target = e.target instanceof Element ? e.target : null;
         if (!target) return;
+
         if (
           target.closest(
             'button[aria-label*="New chat" i], a[href="/prompts/new_chat"], button[data-test-clear]'
           )
         ) {
-          for (const key of [...appliedKeys]) {
-            if (key.startsWith(`${location.pathname}|`)) appliedKeys.delete(key);
-          }
-          scheduleSettingsApply(450);
+          onRouteChange(true);
+          return;
+        }
+
+        const settingsRoot = findOpenRunSettingsRoot();
+        if (
+          settingsRoot &&
+          (settingsRoot.contains(target) || target.closest('.cdk-overlay-pane')) &&
+          target.closest('mat-select, mat-option, mat-slide-toggle, [role="switch"], button, input')
+        ) {
+          const model = getModelLabel(settingsRoot);
+          if (model) appliedKeys.add(`${location.pathname}|${model}`);
         }
       },
       true
@@ -1666,7 +1762,8 @@
         const turn =
           el.closest('ms-chat-turn') ||
           el.closest('ms-text-chunk') ||
-          el.closest('ms-cmark-node');
+          el.closest('ms-cmark-node') ||
+          el.closest('.markdown-wrapper');
 
         if (turn && !isUserContext(turn)) {
           touchedTurns.add(turn);
@@ -1674,14 +1771,16 @@
         } else if (m.addedNodes && m.addedNodes.length) {
           for (const added of m.addedNodes) {
             if (added.nodeType !== Node.ELEMENT_NODE || isUserContext(added)) continue;
-            if (added.matches?.('ms-chat-turn, ms-text-chunk, ms-cmark-node')) {
+            if (added.matches?.('ms-chat-turn, ms-text-chunk, ms-cmark-node, .markdown-wrapper')) {
               const rootTurn = added.closest('ms-chat-turn') || added;
               if (!isUserContext(rootTurn)) {
                 touchedTurns.add(rootTurn);
                 sawModelActivity = true;
               }
             } else {
-              const nested = added.querySelectorAll?.('ms-chat-turn, ms-text-chunk, ms-cmark-node');
+              const nested = added.querySelectorAll?.(
+                'ms-chat-turn, ms-text-chunk, ms-cmark-node, .markdown-wrapper'
+              );
               if (nested && nested.length) {
                 for (const nt of nested) {
                   const rootTurn = nt.closest('ms-chat-turn') || nt;
@@ -1706,16 +1805,15 @@
       subtree: true,
     });
 
+    onRouteChange(false);
+
     setInterval(() => {
       if (location.href !== lastHref) {
-        lastHref = location.href;
-        scanAllOnNextPass = true;
-        processTurns(true);
+        onRouteChange(true);
+      } else {
+        checkSettingsVisibilityChange();
       }
-      checkSettingsVisibilityChange();
     }, 600);
-
-    checkSettingsVisibilityChange();
   }
 
   injectCss();
